@@ -2,29 +2,78 @@
 
 # ==============================================================================
 # PROJECT: Vanguard Health Tracker
-# VERSION: 1.1.0
+# VERSION: 2.0.0
 # ==============================================================================
 
-# --- CONFIGURATION VARIABLES ---
+CONFIG_FILE="./.vanguard_config"
 
-SUBJECT_NAME="Sasha"
-DATA_DIR="./data"
+# Setup wizard
+run_setup() { 
+	echo "===================================================="
+	echo "      VANGUARD HEALTH TRACKER: INITIAL SETUP"
+	echo "===================================================="
+	read -p "Enter your pet's name: " SUBJECT_NAME
+	read -p "Enter medication name: " MED_NAME
+	read -p "Dose interval (in hours): " DOSE_INTERVAL
+	read -p "Grace period before 'OVERDUE' (in minutes): " GRACE_PERIOD
+
+	# Save to config file
+	echo "SUBJECT_NAME=\"$SUBJECT_NAME\"" > "$CONFIG_FILE"
+	echo "MED_NAME=\"$MED_NAME\"" >> "$CONFIG_FILE"
+	echo "DOSE_INTERVAL=$DOSE_INTERVAL" >> "$CONFIG_FILE"
+	echo "GRACE_PERIOD=$GRACE_PERIOD" >> "$CONFIG_FILE"
+	echo "DATA_DIR=\"./data\"" >> "$CONFIG_FILE"
+
+	mkdir -p "./data"
+	echo "Setup complete! Configuration saved to $CONFIG_FILE"
+	sleep 2
+}
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+	run_setup
+fi
+
+# Load variables
+source "$CONFIG_FILE"
 LOGFILE="$DATA_DIR/health.log"
 JOURNAL_FILE="$DATA_DIR/journal.log"
-DOSE_INTERVAL=8 # hours between doses
 
 while true; do
 	clear
 	echo "===================================================="
-	echo "    VANGUARD HEALTH SYSTEM: $SUBJECT_NAME"
+	echo "   VANGUARD HEALTH TRACKER v2.0.0: $SUBJECT_NAME"
 	echo "===================================================="
 
 	# Feature 1: Next dose calculation
-	LAST_ENTRY=$(grep -i "medication" "$LOGFILE" 2>/dev/null | tail -n 1)
+	LAST_ENTRY=$(grep -i "medication" "$LOGFILE" 2>/dev/null | sed 's/^[[:space:]]*//' | sort | tail -n 1)
 	if [[ -n "$LAST_ENTRY" ]]; then
+		# Extract timestamp string
 		LAST_TIME=$(echo "$LAST_ENTRY" | cut -d '[' -f 2 | cut -d ']' -f 1)
-		NEXT_DOSE=$(date -d "$LAST_TIME + $DOSE_INTERVAL hours" "+%d-%m-%Y %H:%M:%S" 2>/dev/null)
+
+		# 1. Convert the log time to a Unix Timestamp (seconds since 1970)
+		# 2. Add the interval in seconds (8 hours * 3600)
+		# 3. Convert back to the display format
+		LAST_UNIX=$(date -d "$LAST_TIME" +%s)
+		NEXT_UNIX=$(( LAST_UNIX + (DOSE_INTERVAL * 3600) ))
+		NEXT_DOSE=$(date -d "@$NEXT_UNIX" "+%d-%m-%Y %H:%M:%S")
+		
 		echo "NEXT DOSE DUE: $NEXT_DOSE"
+
+		CURRENT_UNIX=$(date +%s)
+		GRACE_SECONDS=$(( GRACE_PERIOD * 60 ))
+		THRESHOLD=$(( NEXT_UNIX + GRACE_SECONDS ))
+		
+		if [ "$CURRENT_UNIX" -gt "$THRESHOLD" ]; then
+		    # Worst case: Past due time AND grace period
+		    echo -e "\e[31mSTATUS: OVERDUE\e[0m"
+		elif [ "$CURRENT_UNIX" -gt "$NEXT_UNIX" ]; then
+		    # Middle case: Past due time, but still within grace period
+		    echo -e "\e[33mSTATUS: DUE NOW (Grace period active)\e[0m"
+		else
+		    # Best case: Future dose
+		    echo "STATUS: On Track"
+		fi
+		
 	else
 		echo "STATUS: No medication history found."
 	fi
@@ -71,7 +120,7 @@ while true; do
 
 			4)
 				clear
-				echo "--- Full History ---"
+				echo "--- Full History: $SUBJECT_NAME ---"
 				if [ -s "$LOGFILE" ]; then
 					cat "$LOGFILE"
 				else
